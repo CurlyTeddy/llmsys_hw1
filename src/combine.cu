@@ -1,3 +1,4 @@
+#include <cstddef>
 #include <cuda_runtime.h>
 #include <assert.h>
 #include <iostream>
@@ -258,9 +259,6 @@ __global__ void mapKernel(
   int out_index[MAX_DIMS];
   int in_index[MAX_DIMS];
 
-  /// BEGIN HW1_1
-  /// TODO
-  // Hints:
   // 1. Compute the position in the output array that this thread will write to
   // 2. Convert the position to the out_index according to out_shape
   // 3. Broadcast the out_index to the in_index according to in_shape (optional in some cases)
@@ -268,8 +266,17 @@ __global__ void mapKernel(
   // 5. Calculate the position of element in out_array according to out_index and out_strides
   // 6. Apply the unary function to the input element and write the output to the out memory
 
-  assert(false && "Not Implemented");
-  /// END HW1_1
+  // The assumption is in and out dimensions are the same but shape might not be the same,
+  // in array can be smaller than out and is broadcasted to match the out shape
+  // out pos -> out index -> in index -> in pos
+  const size_t tid = blockDim.x * blockIdx.x + threadIdx.x;
+  if (tid >= out_size) {
+    return;
+  }
+  to_index(tid, out_shape, out_index, shape_size);
+  broadcast_index(out_index, out_shape, in_shape, in_index, shape_size, shape_size);
+  const int in_pos = index_to_position(in_index, in_strides, shape_size);
+  out[tid] = fn(fn_id, in_storage[in_pos]);
 }
 
 __global__ void zipKernel(
