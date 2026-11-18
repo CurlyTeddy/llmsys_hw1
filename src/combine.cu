@@ -391,19 +391,34 @@ __global__ void reduceKernel(
    *  None (Fills in out array)
    */
 
+  for (int i = 0; i < shape_size; ++i) {
+    if (i != reduce_dim) {
+      assert(out_shape[i] == a_shape[i] && "Shape is not compatible for reduce operations.");
+    }
+  }
+
   // __shared__ double cache[BLOCK_DIM]; // Uncomment this line if you want to use shared memory to store partial results
   int out_index[MAX_DIMS];
 
-  /// BEGIN HW1_3
-  /// TODO
   // 1. Define the position of the output element that this thread or this block will write to
   // 2. Convert the out_pos to the out_index according to out_shape
   // 3. Initialize the reduce_value to the output element
   // 4. Iterate over the reduce_dim dimension of the input array to compute the reduced value
   // 5. Write the reduced value to out memory
+  const size_t tid = blockDim.x * blockIdx.x + threadIdx.x;
+  if (tid >= out_size) {
+    return;
+  }
+  
+  to_index(tid, out_shape, out_index, shape_size);
 
-  assert(false && "Not Implemented");
-  /// END HW1_3
+  float aggregate = reduce_value;
+  for (int i = 0; i < a_shape[reduce_dim]; ++i) {
+    out_index[reduce_dim] = i;
+    const int in_pos = index_to_position(out_index, a_strides, shape_size);
+    aggregate = fn(fn_id, aggregate, a_storage[in_pos]);
+  }
+  out[tid] = aggregate;
 }
 
 __global__ void MatrixMultiplyKernel(
