@@ -1,0 +1,4 @@
+.hypothesis
+**/*.pyc
+minitorch/cuda_kernels/
+minitorch.egg-info/
