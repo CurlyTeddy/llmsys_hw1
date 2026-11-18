@@ -329,9 +329,6 @@ __global__ void zipKernel(
   int a_index[MAX_DIMS];
   int b_index[MAX_DIMS];
 
-  /// BEGIN HW1_2
-  /// TODO
-  // Hints:
   // 1. Compute the position in the output array that this thread will write to
   // 2. Convert the position to the out_index according to out_shape
   // 3. Calculate the position of element in out_array according to out_index and out_strides
@@ -341,8 +338,16 @@ __global__ void zipKernel(
   // 7.Calculate the position of element in b_array according to b_index and b_strides
   // 8. Apply the binary function to the input elements in a_array & b_array and write the output to the out memory
 
-  assert(false && "Not Implemented");
-  /// END HW1_2
+  const size_t tid = blockDim.x * blockIdx.x + threadIdx.x;
+  if (tid >= out_size) {
+    return;
+  }
+  to_index(tid, out_shape, out_index, out_shape_size);
+  broadcast_index(out_index, out_shape, a_shape, a_index, out_shape_size, a_shape_size);
+  broadcast_index(out_index, out_shape, b_shape, b_index, out_shape_size, b_shape_size);
+  const auto a = a_storage[index_to_position(a_index, a_strides, a_shape_size)];
+  const auto b = b_storage[index_to_position(b_index, b_strides, b_shape_size)];
+  out[tid] = fn(fn_id, a, b);
 }
 
 __global__ void reduceKernel(

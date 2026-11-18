@@ -1,4 +1,12 @@
-from typing import Callable, Optional
+import ctypes
+import os
+from collections.abc import Callable
+
+import numpy as np
+import pycuda.autoinit
+import pycuda.driver as drv
+import pycuda.gpuarray as gpuarray
+from pycuda.compiler import SourceModule
 
 from . import operators
 from .tensor import Tensor
@@ -6,13 +14,6 @@ from .tensor_data import (
     shape_broadcast,
 )
 from .tensor_ops import MapProto, TensorOps
-import os
-import ctypes
-import numpy as np
-import pycuda.gpuarray as gpuarray
-import pycuda.driver as drv
-from pycuda.compiler import SourceModule
-import pycuda.autoinit
 
 # Load the shared library
 try:
@@ -52,7 +53,7 @@ class CudaKernelOps(TensorOps):
         "See `tensor_ops.py`"
         fn_id = fn_map[fn]
 
-        def ret(a: Tensor, out: Optional[Tensor] = None) -> Tensor:
+        def ret(a: Tensor, out: Tensor | None = None) -> Tensor:
             if out is None:
                 out = a.zeros(a.shape)
 
@@ -121,12 +122,24 @@ class CudaKernelOps(TensorOps):
             # Define the return type for the tensorZip function
             lib.tensorZip.restype = None
 
-            # BEGIN HW1_2
-            # TODO
-            # 1. Call the tensorZip function implemented in CUDA
-
-            raise NotImplementedError("Zip Function Not Implemented Yet")
-            # END HW1_2
+            lib.tensorZip(
+                out._tensor._storage,
+                out._tensor._shape.astype(np.int32),
+                out._tensor._strides.astype(np.int32),
+                out.size,
+                out.dims,
+                a._tensor._storage,
+                a._tensor._shape.astype(np.int32),
+                a._tensor._strides.astype(np.int32),
+                a.size,
+                a.dims,
+                b._tensor._storage,
+                b._tensor._shape.astype(np.int32),
+                b._tensor._strides.astype(np.int32),
+                b.size,
+                b.dims,
+                fn_id
+            )
             
             return out
 
