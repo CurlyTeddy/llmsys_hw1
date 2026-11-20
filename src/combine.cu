@@ -391,34 +391,28 @@ __global__ void reduceKernel(
    *  None (Fills in out array)
    */
 
-  for (int i = 0; i < shape_size; ++i) {
-    if (i != reduce_dim) {
-      assert(out_shape[i] == a_shape[i] && "Shape is not compatible for reduce operations.");
-    }
-  }
-
-  // __shared__ double cache[BLOCK_DIM]; // Uncomment this line if you want to use shared memory to store partial results
+  __shared__ double cache[BLOCK_DIM];
   int out_index[MAX_DIMS];
 
-  // 1. Define the position of the output element that this thread or this block will write to
-  // 2. Convert the out_pos to the out_index according to out_shape
-  // 3. Initialize the reduce_value to the output element
-  // 4. Iterate over the reduce_dim dimension of the input array to compute the reduced value
-  // 5. Write the reduced value to out memory
-  const size_t tid = blockDim.x * blockIdx.x + threadIdx.x;
-  if (tid >= out_size) {
-    return;
-  }
-  
-  to_index(tid, out_shape, out_index, shape_size);
-
-  float aggregate = reduce_value;
-  for (int i = 0; i < a_shape[reduce_dim]; ++i) {
+  to_index(blockIdx.x, out_shape, out_index, shape_size);
+  cache[threadIdx.x] = 0;
+  // Fold elements into number of threads of aggregates
+  for (auto i = threadIdx.x; i < a_shape[reduce_dim]; i += blockDim.x) {
     out_index[reduce_dim] = i;
-    const int in_pos = index_to_position(out_index, a_strides, shape_size);
-    aggregate = fn(fn_id, aggregate, a_storage[in_pos]);
+    cache[threadIdx.x] = fn(fn_id, cache[threadIdx.x], a_storage[index_to_position(out_index, a_strides, shape_size)]);
   }
-  out[tid] = aggregate;
+  __syncthreads();
+
+  // Merge temporary aggregates to final result with binary tree
+  for (int stride = 1; stride < blockDim.x; stride <<= 1) {
+    if (threadIdx.x % (stride << 1) == 0) {
+      cache[threadIdx.x] = fn(fn_id, cache[threadIdx.x], cache[threadIdx.x + stride]);
+    }
+    __syncthreads();
+  }
+  if (threadIdx.x == 0) {
+    out[blockIdx.x] = fn(fn_id, cache[0], reduce_value);
+  }
 }
 
 __global__ void MatrixMultiplyKernel(
@@ -720,8 +714,7 @@ extern "C"
 
     // Launch kernel
     int threadsPerBlock = 32;
-    int blocksPerGrid = (out_size + threadsPerBlock - 1) / threadsPerBlock;
-    reduceKernel<<<blocksPerGrid, threadsPerBlock>>>(
+    reduceKernel<<<out_size, threadsPerBlock>>>(
         d_out, d_out_shape, d_out_strides, out_size,
         d_a, d_a_shape, d_a_strides,
         reduce_dim, reduce_value, shape_size, fn_id);
