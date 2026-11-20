@@ -1,0 +1,7 @@
+Completion:
+  HeaderInsertion: Never
+CompileFlags:
+  Add:
+    - --cuda-path=/usr/local/cuda-13.5
+    - --cuda-gpu-arch=sm_89
+    - -xcuda
