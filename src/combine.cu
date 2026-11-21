@@ -451,18 +451,6 @@ __global__ void MatrixMultiplyKernel(
    *   None (Fills in out array)
    */
 
-  __shared__ float a_shared[TILE][TILE];
-  __shared__ float b_shared[TILE][TILE];
-
-  // In each block, we will compute a batch of the output matrix
-  // All the threads in the block will work together to compute this batch
-  int batch = blockIdx.z;
-  int a_batch_stride = a_shape[0] > 1 ? a_strides[0] : 0;
-  int b_batch_stride = b_shape[0] > 1 ? b_strides[0] : 0;
-
-  /// BEGIN HW1_4
-  /// TODO
-  // Hints:
   // 1. Compute the row and column of the output matrix this block will compute
   // 2. Compute the position in the output array that this thread will write to
   // 3. Iterate over tiles of the two input matrices, read the data into shared memory
@@ -471,8 +459,29 @@ __global__ void MatrixMultiplyKernel(
   // 6. Synchronize to make sure all threads are done computing the output tile for (row, col)
   // 7. Write the output to global memory
 
-  assert(false && "Not Implemented");
-  /// END HW1_4
+  int out_index[3];
+  out_index[0] = blockIdx.z;
+  out_index[1] = blockDim.y * blockIdx.y + threadIdx.y;
+  out_index[2] = blockDim.x * blockIdx.x + threadIdx.x;
+  if (out_index[0] >= out_shape[0] || out_index[1] >= out_shape[1] || out_index[2] >= out_shape[2]) {
+    return;
+  }
+
+  int a_index[3];
+  memcpy(a_index, out_index, sizeof out_index);
+
+  int b_index[3];
+  memcpy(b_index, out_index, sizeof out_index);
+
+  const int n = a_shape[2];
+  float result = 0;
+  for (int i = 0; i < n; ++i) {
+    a_index[2] = i;
+    b_index[1] = i;
+    result += a_storage[index_to_position(a_index, a_strides, 3)] * b_storage[index_to_position(b_index, b_strides, 3)];
+  }
+
+  out[index_to_position(out_index, out_strides, 3)] = result;
 }
 
 extern "C"
@@ -518,7 +527,7 @@ extern "C"
 
     int threadsPerBlock = 32;
     dim3 blockDims(threadsPerBlock, threadsPerBlock, 1); // Adjust these values based on your specific requirements
-    dim3 gridDims((m + threadsPerBlock - 1) / threadsPerBlock, (p + threadsPerBlock - 1) / threadsPerBlock, batch);
+    dim3 gridDims((p + threadsPerBlock - 1) / threadsPerBlock, (m + threadsPerBlock - 1) / threadsPerBlock, batch);
     MatrixMultiplyKernel<<<gridDims, blockDims>>>(
         d_out, d_out_shape, d_out_strides, d_a, d_a_shape, d_a_strides, d_b, d_b_shape, d_b_strides);
 
