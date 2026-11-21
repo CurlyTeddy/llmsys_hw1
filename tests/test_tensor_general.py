@@ -1,34 +1,26 @@
 import random
-from typing import Callable, Dict, Iterable, List, Tuple
+from collections.abc import Callable
+
 import numpy as np
-import numba
 import pytest
-from hypothesis import given, settings, HealthCheck
-from hypothesis.strategies import DataObject, data, integers, lists, permutations
+from hypothesis import given, settings
+from hypothesis.strategies import DataObject, data, lists
 
 import minitorch
 from minitorch import MathTestVariable, Tensor, TensorBackend
 
 from .strategies import assert_close, small_floats
-from .tensor_strategies import assert_close_tensor, shaped_tensors, tensors
+from .tensor_strategies import shaped_tensors, tensors
 
 one_arg, two_arg, red_arg = MathTestVariable._comp_testing()
 
-shared: Dict[str, TensorBackend] = {}
 from minitorch.cuda_kernel_ops import CudaKernelOps
 
 
-if numba.cuda.is_available():
-    backend_tests = [pytest.param("cuda")]
-    matmul_tests = [pytest.param("cuda")]
-    shared["cuda"] = minitorch.TensorBackend(CudaKernelOps)
-
-
 @given(lists(small_floats, min_size=1))
-@pytest.mark.parametrize("backend", backend_tests)
-def test_create(backend: str, t1: List[float]) -> None:
+def test_create(t1: list[float]) -> None:
     "Create different tensors."
-    t2 = minitorch.tensor(t1, backend=shared[backend])
+    t2 = minitorch.tensor(t1, backend=TensorBackend(CudaKernelOps))
     for i in range(len(t1)):
         np.testing.assert_allclose(t1[i], t2[i], atol=1e-5, rtol=1e-5)
 
@@ -36,15 +28,13 @@ def test_create(backend: str, t1: List[float]) -> None:
 @given(data())
 @settings(max_examples=100)
 @pytest.mark.parametrize("fn", one_arg)
-@pytest.mark.parametrize("backend", backend_tests)
-def test_cuda_one_args(
-    fn: Tuple[str, Callable[[float], float], Callable[[Tensor], Tensor]],
-    backend: str,
+def test_one_args(
+    fn: tuple[str, Callable[[float], float], Callable[[Tensor], Tensor]],
     data: DataObject,
 ) -> None:
     "Run forward for all one arg functions above."
-    t1 = data.draw(tensors(backend=shared[backend]))
-    name, base_fn, tensor_fn = fn
+    t1 = data.draw(tensors(backend=TensorBackend(CudaKernelOps)))
+    _, base_fn, tensor_fn = fn
     t2 = tensor_fn(t1)
     for ind in t2._tensor.indices():
       assert_close(t2[ind], base_fn(t1[ind]))
@@ -53,52 +43,41 @@ def test_cuda_one_args(
 @given(data())
 @settings(max_examples=100)
 @pytest.mark.parametrize("fn", two_arg)
-@pytest.mark.parametrize("backend", backend_tests)
-def test_cuda_two_args(
-    fn: Tuple[str, Callable[[float, float], float], Callable[[Tensor, Tensor], Tensor]],
-    backend: str,
+def test_two_args(
+    fn: tuple[str, Callable[[float, float], float], Callable[[Tensor, Tensor], Tensor]],
     data: DataObject,
 ) -> None:
     "Run forward for all two arg functions above."
-    t1, t2 = data.draw(shaped_tensors(2, backend=shared[backend]))
-    name, base_fn, tensor_fn = fn
+    t1, t2 = data.draw(shaped_tensors(2, backend=TensorBackend(CudaKernelOps)))
+    _, base_fn, tensor_fn = fn
     t3 = tensor_fn(t1, t2)
     for ind in t3._tensor.indices():
         assert_close(t3[ind], base_fn(t1[ind], t2[ind]))
 
 
-@pytest.mark.parametrize("backend", backend_tests)
-def test_cuda_reduce_sum_practice1(
-    backend: str,
-) -> None:
+def test_reduce_sum_practice1() -> None:
     x = [random.random() for i in range(32)]
     b = minitorch.tensor(x)
     s = b.sum()[0]
-    b2 = minitorch.tensor(x, backend=shared[backend])
+    b2 = minitorch.tensor(x, backend=TensorBackend(CudaKernelOps))
     out = b2.sum(0)
     assert_close(s, out[0])
 
 
-@pytest.mark.parametrize("backend", backend_tests)
-def test_cuda_reduce_sum_practice2(
-    backend: str,
-) -> None:
+def test_reduce_sum_practice2() -> None:
     x = [random.random() for i in range(500)]
     b = minitorch.tensor(x)
     s = b.sum()[0]
-    b2 = minitorch.tensor(x, backend=shared[backend])
+    b2 = minitorch.tensor(x, backend=TensorBackend(CudaKernelOps))
     out = b2.sum(0)
     assert_close(s, out[0])
 
 
-@pytest.mark.parametrize("backend", backend_tests)
-def test_cuda_reduce_sum_practice3(
-    backend: str,
-) -> None:
+def test_cuda_reduce_sum_practice3() -> None:
     x = [[random.random() for i in range(32)] for j in range(16)]
     b = minitorch.tensor(x)
     s = b.sum(1)
-    b2 = minitorch.tensor(x, backend=shared[backend])
+    b2 = minitorch.tensor(x, backend=TensorBackend(CudaKernelOps))
     out = b2.sum(1)
     for i in range(16):
         assert_close(s[i, 0], out[i, 0])
@@ -119,23 +98,22 @@ matmul_dims = [
     (128, 128, 128),
 ]
 
+batches = [1, 4, 9, 16, 63, 128]
 
 @pytest.mark.parametrize("m,n,p", matmul_dims)
-@pytest.mark.parametrize("backend", matmul_tests)
-def test_cuda_matmul_numpy_eq(m, n, p, backend):
-    _a = [[random.random() for j in range(n)] for i in range(m)]
-    _b = [[random.random() for j in range(p)] for i in range(n)]
-    c = minitorch.tensor(_a, backend=shared[backend]) @ minitorch.tensor(
-        _b, backend=shared[backend])
+@pytest.mark.parametrize("batch", batches)
+def test_matmul_numpy_eq(batch, m, n, p):
+    _a = [[[random.random() for _ in range(n)] for _ in range(m)] for _ in range(batch)]
+    _b = [[[random.random() for _ in range(p)] for _ in range(n)] for _ in range(batch)]
+    backend = TensorBackend(CudaKernelOps)
+    c = minitorch.tensor(_a, backend=backend) @ minitorch.tensor(
+        _b, backend=backend)
     _c = np.array(_a) @ np.array(_b)
     np.testing.assert_allclose(
       c.to_numpy(), _c,
       atol=1e-5, rtol=1e-5)
 
-@pytest.mark.parametrize("backend", matmul_tests)
-def test_cuda_matmul_transpose(
-    backend: str
-) -> None:
+def test_matmul_transpose() -> None:
     "non-square matrix multiplication"
     y1 = [[1.060827],[1.088836]]
     x1 = [
@@ -147,11 +125,13 @@ def test_cuda_matmul_transpose(
         order[-2], order[-1] = order[-1], order[-2]
         return a._new(a._tensor.permute(*order))
 
-    x = minitorch.tensor(x1, backend=shared[backend])
-    y = minitorch.tensor(y1, backend=shared[backend])
+    backend = TensorBackend(CudaKernelOps)
+    x = minitorch.tensor(x1, backend=backend)
+    y = minitorch.tensor(y1, backend=backend)
     
     z = transpose(x) @ y
     
     np.testing.assert_allclose(
       z.to_numpy(), np.array(x1).T @ np.array(y1),
       atol=1e-5, rtol=1e-5)
+
