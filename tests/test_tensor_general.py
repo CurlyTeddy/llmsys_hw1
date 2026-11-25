@@ -28,7 +28,7 @@ def test_create(t1: list[float]) -> None:
 @given(data())
 @settings(max_examples=100)
 @pytest.mark.parametrize("fn", one_arg)
-def test_one_args(
+def test_cuda_one_args(
     fn: tuple[str, Callable[[float], float], Callable[[Tensor], Tensor]],
     data: DataObject,
 ) -> None:
@@ -43,7 +43,7 @@ def test_one_args(
 @given(data())
 @settings(max_examples=100)
 @pytest.mark.parametrize("fn", two_arg)
-def test_two_args(
+def test_cuda_two_args(
     fn: tuple[str, Callable[[float, float], float], Callable[[Tensor, Tensor], Tensor]],
     data: DataObject,
 ) -> None:
@@ -55,7 +55,7 @@ def test_two_args(
         assert_close(t3[ind], base_fn(t1[ind], t2[ind]))
 
 
-def test_reduce_sum_practice1() -> None:
+def test_cuda_reduce_sum_practice1() -> None:
     x = [random.random() for i in range(32)]
     b = minitorch.tensor(x)
     s = b.sum()[0]
@@ -64,7 +64,7 @@ def test_reduce_sum_practice1() -> None:
     assert_close(s, out[0])
 
 
-def test_reduce_sum_practice2() -> None:
+def test_cuda_reduce_sum_practice2() -> None:
     x = [random.random() for i in range(500)]
     b = minitorch.tensor(x)
     s = b.sum()[0]
@@ -102,7 +102,7 @@ batches = [1, 4, 9, 16, 63, 128]
 
 @pytest.mark.parametrize("m,n,p", matmul_dims)
 @pytest.mark.parametrize("batch", batches)
-def test_matmul_numpy_eq(batch, m, n, p):
+def test_cuda_matmul_numpy_eq(batch, m, n, p):
     _a = [[[random.random() for _ in range(n)] for _ in range(m)] for _ in range(batch)]
     _b = [[[random.random() for _ in range(p)] for _ in range(n)] for _ in range(batch)]
     backend = TensorBackend(CudaKernelOps)
@@ -113,7 +113,7 @@ def test_matmul_numpy_eq(batch, m, n, p):
       c.to_numpy(), _c,
       atol=1e-5, rtol=1e-5)
 
-def test_matmul_transpose() -> None:
+def test_cuda_matmul_transpose() -> None:
     "non-square matrix multiplication"
     y1 = [[1.060827],[1.088836]]
     x1 = [
