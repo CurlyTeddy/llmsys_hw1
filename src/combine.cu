@@ -7,7 +7,11 @@
 
 #define BLOCK_DIM 1024
 #define MAX_DIMS 10
-#define TILE 32
+// Each thread need 2 * (TILE * TILE + 2 * TILE) bytes register and a SM has
+// 65536 * 4 = 262144 bytes of register, so a SM can have at most
+// 262144 / (2 * (TILE * TILE + 2 * TILE)) threads at a time
+#define TILE 4
+#define MATMUL_BLOCK_DIM 16
 
 #define ADD_FUNC 1
 #define MUL_FUNC 2
@@ -451,37 +455,83 @@ __global__ void MatrixMultiplyKernel(
    *   None (Fills in out array)
    */
 
-  // 1. Compute the row and column of the output matrix this block will compute
-  // 2. Compute the position in the output array that this thread will write to
-  // 3. Iterate over tiles of the two input matrices, read the data into shared memory
-  // 4. Synchronize to make sure the data is available to all threads
-  // 5. Compute the output tile for this thread block
-  // 6. Synchronize to make sure all threads are done computing the output tile for (row, col)
-  // 7. Write the output to global memory
+  // Tiling is meant to reuse data at faster memory levels, like registers and shared memory, and avoid accessing
+  // global memory. Therefore, we want to fetch data from memory along way to registers and reuse data in both
+  // registers and shared memory.
 
-  int out_index[3];
-  out_index[0] = blockIdx.z;
-  out_index[1] = blockDim.y * blockIdx.y + threadIdx.y;
-  out_index[2] = blockDim.x * blockIdx.x + threadIdx.x;
-  if (out_index[0] >= out_shape[0] || out_index[1] >= out_shape[1] || out_index[2] >= out_shape[2]) {
-    return;
+  // The non-compact dimension of both shared memory need to be TILE * sqrt(# block threads) since each thread maps
+  // to a TILE * TILE region in the output. The compact dimension can be any value as long as it preserve good
+  // occupancy.
+  constexpr int block_tile_size = TILE * MATMUL_BLOCK_DIM;
+  // Increasing the size block beyond the number of threads per block does help reducing runtime. Only at most
+  // #threads parallel requests to memory can be made so I/O cost does not decrease when #threads > block size.
+  // Total compute cost fixed and does not change regarding to the size of S.
+  __shared__ float a_shared[block_tile_size][MATMUL_BLOCK_DIM];  
+  __shared__ float b_shared[MATMUL_BLOCK_DIM][block_tile_size];
+
+  const int batch = blockIdx.z;
+  const int m = a_shape[1], n = a_shape[2], p = b_shape[2];
+  // Block and thread start indexes of output
+  const int block_y = blockIdx.y * blockDim.y;
+  const int block_x = blockIdx.x * blockDim.x;
+  const int thread_y = threadIdx.y * TILE;
+  const int thread_x = threadIdx.x * TILE;
+  // Remainder left for non-compact dimensions, effective block and register dimensions
+  const int m_remaining = min(block_tile_size, m - block_y);
+  const int p_remaining = min(block_tile_size, p - block_x);
+  const int a_remaining = min(TILE, m_remaining - thread_y);
+  const int b_remaining = min(TILE, p_remaining - thread_x);
+
+  // Register tiles
+  float a[TILE], b[TILE];
+  float c[TILE][TILE] = {};
+
+  // The output is the sum of all block tiles result
+  for (int i = 0; i < n; i += MATMUL_BLOCK_DIM) {
+    // cooperative fetch for each block tile
+    const int n_remaining = min(MATMUL_BLOCK_DIM, n - i);
+    for (int j = threadIdx.y; j < m_remaining; j += MATMUL_BLOCK_DIM) {
+      for (int k = threadIdx.x; k < n_remaining; k += MATMUL_BLOCK_DIM) {
+        int a_index[3] = {batch, block_y + j, i + k};
+        a_shared[j][k] = a_storage[index_to_position(a_index, a_strides, 3)];
+      }
+    }
+
+    for (int j = threadIdx.y; j < n_remaining; j += MATMUL_BLOCK_DIM) {
+      for (int k = threadIdx.x; k < p_remaining; k += MATMUL_BLOCK_DIM) {
+        int b_index[3] = {batch, i + j, block_x + k};
+        b_shared[j][k] = b_storage[index_to_position(b_index, b_strides, 3)];
+      }
+    }
+
+    __syncthreads();
+    // Each thread fetches corresponding inputs and calculate the result for its position
+    // The loop for register tiling is much alike as the outer loop for block tiling at line 489
+    for (int j = 0; j < n_remaining; ++j) {
+      for (int k = 0; k < a_remaining; ++k) {
+        a[k] = a_shared[thread_y + k][j];
+      }
+
+      for (int k = 0; k < b_remaining; ++k) {
+        b[k] = b_shared[j][thread_x + k];
+      }
+
+      for (int k = 0; k < a_remaining; ++k) {
+        for (int l = 0; l < b_remaining; ++l) {
+          c[k][l] += a[k] * b[l];
+        }
+      }
+    }
+
+    __syncthreads();
   }
 
-  int a_index[3];
-  memcpy(a_index, out_index, sizeof out_index);
-
-  int b_index[3];
-  memcpy(b_index, out_index, sizeof out_index);
-
-  const int n = a_shape[2];
-  float result = 0;
-  for (int i = 0; i < n; ++i) {
-    a_index[2] = i;
-    b_index[1] = i;
-    result += a_storage[index_to_position(a_index, a_strides, 3)] * b_storage[index_to_position(b_index, b_strides, 3)];
+  for (int i = 0; i < a_remaining; ++i) {
+    for (int j = 0; j < b_remaining; ++j) {
+      int out_index[3] = {batch, block_y + thread_y + i, block_x + thread_x + j};
+      out[index_to_position(out_index, out_strides, 3)] = c[i][j];
+    }
   }
-
-  out[index_to_position(out_index, out_strides, 3)] = result;
 }
 
 extern "C"
@@ -525,9 +575,8 @@ extern "C"
     cudaMemcpy(d_b_shape, b_shape, 3 * sizeof(int), cudaMemcpyHostToDevice);
     cudaMemcpy(d_b_strides, b_strides, 3 * sizeof(int), cudaMemcpyHostToDevice);
 
-    int threadsPerBlock = 32;
-    dim3 blockDims(threadsPerBlock, threadsPerBlock, 1); // Adjust these values based on your specific requirements
-    dim3 gridDims((p + threadsPerBlock - 1) / threadsPerBlock, (m + threadsPerBlock - 1) / threadsPerBlock, batch);
+    dim3 blockDims(MATMUL_BLOCK_DIM, MATMUL_BLOCK_DIM, 1);
+    dim3 gridDims((p + MATMUL_BLOCK_DIM - 1) / MATMUL_BLOCK_DIM, (m + MATMUL_BLOCK_DIM - 1) / MATMUL_BLOCK_DIM, batch);
     MatrixMultiplyKernel<<<gridDims, blockDims>>>(
         d_out, d_out_shape, d_out_strides, d_a, d_a_shape, d_a_strides, d_b, d_b_shape, d_b_strides);
 
