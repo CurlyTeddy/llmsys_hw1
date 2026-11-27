@@ -772,14 +772,24 @@ extern "C"
 
     // Launch kernel
     int threadsPerBlock = 32;
+    cudaEvent_t start, end;
+    cudaEventCreate(&start);
+    cudaEventCreate(&end);
+    cudaEventRecord(start);
+
     reduceKernel<<<out_size, threadsPerBlock>>>(
         d_out, d_out_shape, d_out_strides, out_size,
         d_a, d_a_shape, d_a_strides,
         reduce_dim, reduce_value, shape_size, fn_id);
-
+    
+    cudaEventRecord(end);
     // Copy back to the host
     cudaMemcpy(out, d_out, out_size * sizeof(float), cudaMemcpyDeviceToHost);
     cudaDeviceSynchronize();
+
+    float elapsed_time = 0;
+    cudaEventElapsedTime(&elapsed_time, start, end);
+    printf("Elapsed time: %f ms\n", elapsed_time);
 
     // Check CUDA execution
     cudaError_t err = cudaGetLastError();
